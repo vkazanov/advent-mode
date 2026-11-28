@@ -8,7 +8,7 @@
 ;; Maintainer: Vladimir Kazanov <@vkazanov>
 ;; Package-Requires: ((emacs "30.1"))
 ;; URL: https://github.com/vkazanov/advent-mode
-;; Version: 0.2
+;; Version: 0.3
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -475,7 +475,7 @@ REQUIRE-NONEMPTY - when t, error out if the body is empty."
       body)))
 
 (defconst advent--user-agent
-  "advent-mode/0.2 (contact @vkazanov via https://github.com/vkazanov/advent-mode/issues)"
+  "advent-mode/0.3 (contact @vkazanov via https://github.com/vkazanov/advent-mode/issues)"
   "HTTP User-Agent for Advent of Code requests.")
 
 (defun advent--http-request (url label &optional method data require-nonempty)
