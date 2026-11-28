@@ -429,6 +429,14 @@ Return non-nil if DIR was created."
     (mkdir dir t)
     t))
 
+(defun advent--problem-or-root-dir (year day)
+  "Return the existing directory for YEAR and DAY, or the solutions root.
+Return nil if neither directory exists."
+  (when-let* ((root (advent--root))
+              (dir (advent--problem-dir year day root)))
+    (cond ((file-directory-p dir) (file-name-as-directory dir))
+          ((file-directory-p root) root))))
+
 (defun advent--copy-templates (paths target root label)
   "Copy PATHS to TARGET dir for puzzle LABEL.
 Relative PATHS are resolved relative to ROOT, absolute ones copied as
@@ -570,12 +578,24 @@ cookie file.  Run `advent-login' to store a new one."
   "Open the AoC problem page for YEAR and DAY in EWW.
 Supply YEAR and DAY together.  If both are nil, use the current buffer's
 puzzle or prompt with defaults based on the date in `advent-timezone'.
-With a prefix argument, always prompt for both."
+With a prefix argument, always prompt for both.
+
+Use the local puzzle directory as EWW's working directory when it exists.
+Otherwise use the solutions root if it exists."
   (interactive (when current-prefix-arg (advent--prompt-year-day (current-time))))
-  (pcase-let ((`(,year ,day) (or (advent--explicit-year-day year day)
-                                (advent--context-year-day nil t)
-                                (advent--prompt-year-day (current-time)))))
-    (eww-browse-url (advent--problem-url year day))))
+  (pcase-let* ((`(,year ,day) (or (advent--explicit-year-day year day)
+                                 (advent--context-year-day nil t)
+                                 (advent--prompt-year-day (current-time))))
+               (dir (advent--problem-or-root-dir year day)))
+    (prog1 (eww-browse-url (advent--problem-url year day))
+      (when (and dir (derived-mode-p 'eww-mode))
+        ;; EWW can reuse a buffer whose working directory belongs to another day.
+        (let ((entering-project (and (bound-and-true-p global-advent-mode)
+                                     (not (bound-and-true-p advent-mode))
+                                     (not (advent--relative-dir default-directory)))))
+          (setq-local default-directory dir)
+          (when entering-project
+            (advent--maybe-enable)))))))
 
 ;;;###autoload
 (defun advent-fetch-input (&optional year day)

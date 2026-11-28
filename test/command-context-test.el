@@ -238,8 +238,81 @@
 (defun advent-test--input-response (&rest _)
   "Return a successful response as if retrieved by url.el."
   (let ((buffer (generate-new-buffer " *input*")))
-    (with-current-buffer buffer (insert "HTTP/1.1 200 OK\n\ninput"))
+    (with-current-buffer buffer (insert "HTTP/1.1 200 OK\nContent-Type: text/plain\n\ninput"))
     buffer))
+
+(defmacro advent-test--with-eww (&rest body)
+  "Run BODY with an isolated EWW buffer, solutions root and HTTP responses."
+  (declare (indent 0))
+  `(ert-with-temp-directory advent-root-dir
+     (let ((eww-retrieve-command 'sync)
+           (eww-auto-rename-buffer nil)
+           (url-setup-done t)
+           (advent-new-files nil))
+       (ert-with-buffer-renamed ("*eww*")
+         (save-window-excursion
+           (delete-other-windows)
+           (cl-letf (((symbol-function 'url-retrieve-synchronously) #'advent-test--input-response)
+                     ((symbol-function 'url-cookie-retrieve) #'ignore))
+             (unwind-protect
+                 (progn ,@body)
+               (dolist (buffer (buffer-list))
+                 (with-current-buffer buffer
+                   (when (and (or buffer-file-name (derived-mode-p 'dired-mode))
+                              (string-prefix-p advent-root-dir default-directory))
+                     (kill-buffer buffer)))))))))))
+
+(ert-deftest advent-create-day-reused-eww-follows-the-new-input ()
+  (advent-test--with-eww
+    ;; Let EWW create its first buffer from the day 4 Dired buffer.
+    (kill-buffer "*eww*")
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+              ((symbol-function 'advent--ensure-cookie-or-error) #'ignore))
+      (advent-create-day 2024 4)
+      (let ((page (window-buffer (next-window)))
+            (dir (expand-file-name "year2024/day05/" advent-root-dir)))
+        (with-current-buffer page
+          (should (equal (advent--context-year-day) '(2024 4))))
+        (advent-create-day 2024 5)
+        (should (equal buffer-file-name (expand-file-name "input.txt" dir)))
+        (should (eq page (window-buffer (next-window))))
+        (with-current-buffer page
+          (should (equal (eww-current-url) "https://adventofcode.com/2024/day/5"))
+          (should (equal default-directory dir))
+          (should (equal (advent--context-year-day) '(2024 5))))))))
+
+(ert-deftest advent-today-reused-eww-enters-the-solutions-repo ()
+  (advent-test--with-eww
+    (let ((global-advent-mode t)
+          (advent-year-dir-format "%04d")
+          (advent-day-dir-format "puzzle-%02d")
+          (dir (expand-file-name "2024/puzzle-05/" advent-root-dir)))
+      (eww-browse-url "https://example.org/")
+      (let ((page (current-buffer)))
+        (should-not advent-mode)
+        (advent-today 2024 5)
+        (should (eq page (current-buffer)))
+        (should (get-buffer-window (dired-find-buffer-nocreate dir)))
+        (should (equal default-directory dir))
+        (should (equal (advent--context-year-day) '(2024 5)))
+        (should advent-mode)))))
+
+(ert-deftest advent-browse-problem-page-without-a-local-day ()
+  (advent-test--with-eww
+    (let ((previous (expand-file-name "year2024/day04/" advent-root-dir))
+          (missing (expand-file-name "year2024/day05/" advent-root-dir)))
+      (make-directory previous t)
+      (eww-browse-url "https://adventofcode.com/2024/day/4")
+      (setq-local default-directory previous)
+      (advent-browse-problem-page 2024 5)
+      (should (equal (eww-current-url) "https://adventofcode.com/2024/day/5"))
+      (should (equal default-directory advent-root-dir))
+      (should-not (advent--context-year-day))
+      (should-not (file-exists-p missing))
+      (let ((advent-root-dir nil))
+        (advent-browse-problem-page 2024 6)
+        (should (equal (eww-current-url) "https://adventofcode.com/2024/day/6"))
+        (should-not (advent--context-year-day))))))
 
 (ert-deftest advent-create-day-fetches-input-under-root ()
   "Creating a day and accepting the download saves the input under root."
