@@ -64,16 +64,9 @@ configuration using =package-vc=:
       (=C-c a t= with the example prefix) for today's puzzle during the event.
       =C-u M-x advent-today= lets you choose a puzzle at any time.
 
-      If the directory already exists, they just open it directly in Dired.
-
-      Otherwise, both commands do the following:
-
-      1. First copy =advent-new-files= when they create the day directory, open the
-         problem in EWW with the directory visible in Dired,
-
-      2. Ask whether to download and open the puzzle input.
-
-      See =M-x advent-fetch-input= (=C-c a i=) for manual input download.
+      By default, both commands open an existing day in Dired. For a new day,
+      they copy =advent-new-files=, visit the directory in Dired, open the problem
+      alongside it in EWW, and offer to download and open the input. .
 
     - =M-x advent-login= to store your AoC session cookie (see [[*Session cookie][Session cookie]]
       for where to get it and how to keep it in =.authinfo=)
@@ -123,6 +116,16 @@ dotfiles.  For example, given =templates/rust/Cargo.toml= and
 
 Entries are copied in list order.  To override the template's =Cargo.toml=, add a
 file such as ="overrides/Cargo.toml"= after the directory entry.
+
+** Day actions
+
+The =advent-mode-on-open-functions= function list controls how =advent-open-day=,
+=advent-create-day= and =advent-today= visit an existing day.
+
+The =advent-mode-on-create-functions= list of functions is used whenever a new day is
+created.
+
+Edit either list with =M-x customize-group RET advent RET= or set it in Lisp.
 
 ** Session cookie
 

@@ -103,9 +103,9 @@
                    (should (equal (all-completions "" choices) expected))
                    (should (equal default (car (last expected))))
                    "2023/05"))
-                ((symbol-function 'dired) (lambda (dir) (setq opened dir))))
+                ((symbol-function 'dired) (lambda (dir) (setq opened dir) 'dired-result)))
         (ert-with-message-capture messages
-          (advent-open-day)
+          (should (eq (advent-open-day) 'dired-result))
           (should (string-empty-p messages)))
         (should (equal (directory-file-name opened)
                        (expand-file-name "y2023/d05" advent-root-dir)))
@@ -264,6 +264,81 @@
                               (string-prefix-p advent-root-dir default-directory))
                      (kill-buffer buffer)))))))))))
 
+(ert-deftest advent-day-actions-run-in-order-and-preserve-command-results ()
+  (advent-test--with-eww
+    (let* ((dir (expand-file-name "year2024/day05" advent-root-dir))
+           events
+           (record (lambda (event year day directory)
+                     (should (equal (list year day directory) (list 2024 5 dir)))
+                     (should (file-directory-p directory))
+                     (push event events)
+                     event))
+           (advent-mode-on-open-functions
+            (list (apply-partially record 'open-first) (apply-partially record 'open-last)))
+           (advent-mode-on-create-functions
+            (list (apply-partially record 'create) #'advent-day-action-run-open-functions
+                  #'advent-day-action-open-problem-alongside (apply-partially record 'after))))
+      (cl-letf (((symbol-function 'advent-day-action-open-problem-alongside)
+                 (apply-partially record 'page)))
+        (should (eq (advent-create-day 2024 5) 'page))
+        (should (equal (nreverse events) '(create open-first open-last page after)))
+        (dolist (command '(advent-open-day advent-create-day advent-today))
+          (setq events nil)
+          (should (eq (funcall command 2024 5)
+                      (and (eq command 'advent-open-day) 'open-last)))
+          (should (equal (nreverse events) '(open-first open-last))))))))
+
+(ert-deftest advent-day-actions-can-leave-a-day-empty-and-unvisited ()
+  (advent-test--with-eww
+    (let ((advent-mode-on-create-functions nil)
+          (advent-mode-on-open-functions (list (lambda (&rest _) (ert-fail "Unexpected open"))))
+          (advent-new-files '("starter"))
+          (dir (expand-file-name "year2024/day05" advent-root-dir))
+          (origin (current-buffer))
+          (windows (window-list)))
+      (with-temp-file (expand-file-name "starter" advent-root-dir) (insert "template"))
+      (should-not (advent-today 2024 5))
+      (should (directory-empty-p dir))
+      (let ((advent-mode-on-open-functions nil))
+        (should-not (advent-open-day 2024 5)))
+      (should (eq origin (current-buffer)))
+      (should (equal windows (window-list))))))
+
+(ert-deftest advent-day-actions-stop-both-lists-on-error ()
+  (advent-test--with-eww
+    (let* ((unexpected (lambda (&rest _) (ert-fail "Ran an action after an error")))
+           (advent-mode-on-open-functions
+            (list (lambda (&rest _) (user-error "Cannot open solution")) unexpected))
+           (advent-mode-on-create-functions
+            (list #'advent-day-action-run-open-functions unexpected)))
+      (should (equal (should-error (advent-create-day 2024 5) :type 'user-error)
+                     '(user-error "Cannot open solution"))))))
+
+(ert-deftest advent-day-actions-read-settings-from-the-invoking-buffer ()
+  (advent-test--with-eww
+    (let* ((other (current-buffer))
+           (dir (expand-file-name "2024/d05" advent-root-dir))
+           (solution (expand-file-name "main.rs" dir)))
+      (with-temp-file (expand-file-name "main.rs" advent-root-dir) (insert "starter"))
+      (with-temp-buffer
+        (setq-local advent-year-dir-format "%04d"
+                    advent-day-dir-format "d%02d"
+                    advent-new-files '("main.rs")
+                    advent-mode-on-open-functions
+                    (list (lambda (_year _day directory)
+                            (should (eq other (current-buffer)))
+                            (find-file (expand-file-name "main.rs" directory))))
+                    advent-mode-on-create-functions
+                    (cons (lambda (&rest _) (switch-to-buffer other))
+                          (remq 'advent-day-action-offer-input advent-mode-on-create-functions)))
+        (advent-create-day 2024 5)
+        (should (derived-mode-p 'eww-mode))
+        (should (equal default-directory (file-name-as-directory dir)))
+        (let ((buffer (get-file-buffer solution)))
+          (should buffer)
+          (should (equal (with-current-buffer buffer (buffer-string)) "starter"))
+          (should (get-buffer-window buffer)))))))
+
 (ert-deftest advent-create-day-reuses-eww-alongside-the-new-directory ()
   (advent-test--with-eww
     ;; Let EWW create its first buffer from the day 4 Dired buffer.
@@ -322,12 +397,12 @@
                 ((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt prompts) t))
                 ((symbol-function 'warn)
                  (lambda (fmt &rest args) (push (apply #'format fmt args) warnings)))
-                ((symbol-function 'eww-browse-url) (lambda (url) (push url urls)))
+                ((symbol-function 'eww-browse-url) (lambda (url) (push url urls) 'page-result))
                 ((symbol-function 'advent--ensure-cookie-or-error) #'ignore))
         (with-temp-buffer
           (setq-local advent-input-file-name "puzzle.txt")
           (ert-with-message-capture messages
-            (call-interactively #'advent-create-day)
+            (should (eq (call-interactively #'advent-create-day) 'page-result))
             (should (equal messages (concat "AoC 2024/05 - Created solution directory\n"
                                             "AoC 2024/05 - Downloaded puzzle.txt\n"))))
           (should (equal buffer-file-name (expand-file-name "puzzle.txt" dir)))

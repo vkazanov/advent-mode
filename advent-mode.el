@@ -8,7 +8,7 @@
 ;; Maintainer: Vladimir Kazanov <@vkazanov>
 ;; Package-Requires: ((emacs "30.1"))
 ;; URL: https://github.com/vkazanov/advent-mode
-;; Version: 0.5
+;; Version: 0.6
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -90,6 +90,32 @@ copied by its basename.  A directory's contents are copied recursively
 into the day directory.  When entries supply the same file, the later
 entry takes precedence."
   :type '(repeat (file :tag "File or directory"))
+  :group 'advent)
+
+(defcustom advent-mode-on-open-functions '(advent-day-action-open-dired)
+  "Functions to run when visiting an existing day directory.
+Each function receives YEAR, DAY and the absolute directory name.
+Functions run in list order and can select buffers or windows.  An
+error or quit stops the list.  An empty list skips the visit.
+
+`advent-day-action-run-open-functions' also runs this list during the
+default workflow for a new day."
+  :type '(repeat function)
+  :group 'advent)
+
+(defcustom advent-mode-on-create-functions
+  '(advent-day-action-copy-templates
+    advent-day-action-run-open-functions
+    advent-day-action-open-problem-alongside
+    advent-day-action-offer-input)
+  "Functions to run after creating a day directory.
+Each function receives YEAR, DAY and the absolute directory name.
+Functions run in list order and can select buffers or windows.  An
+error or quit stops the list.  An empty list leaves the directory empty.
+
+Place `advent-day-action-run-open-functions' where the actions in
+`advent-mode-on-open-functions' should run."
+  :type '(repeat function)
   :group 'advent)
 
 (defcustom advent-mode-line-format " AoC[Y%s/D%s %s]"
@@ -234,11 +260,6 @@ LATEST defaults to the current release bound."
   (file-name-concat root
                     (format advent-year-dir-format year)
                     (format advent-day-dir-format day)))
-
-(defun advent--input-path (year day root)
-  "YEAR/DAY input file path under ROOT."
-  (file-name-concat (advent--problem-dir year day root)
-                    advent-input-file-name))
 
 (defun advent--format-year-day (year day)
   "Return the puzzle label for YEAR and DAY."
@@ -439,6 +460,18 @@ Return nil if neither directory exists."
     (cond ((file-directory-p dir) (file-name-as-directory dir))
           ((file-directory-p root) root))))
 
+(defun advent--browse-problem (year day directory)
+  "Open the problem for YEAR and DAY in EWW, using DIRECTORY when non-nil."
+  (prog1 (eww-browse-url (advent--problem-url year day))
+    (when (and directory (derived-mode-p 'eww-mode))
+      ;; EWW can reuse a buffer whose working directory belongs to another day.
+      (let ((entering-project (and (bound-and-true-p global-advent-mode)
+                                   (not (bound-and-true-p advent-mode))
+                                   (not (advent--relative-dir default-directory)))))
+        (setq-local default-directory (file-name-as-directory directory))
+        (when entering-project
+          (advent--maybe-enable))))))
+
 (defun advent--copy-templates (paths target root label)
   "Copy template files and directory contents from PATHS into TARGET.
 Resolve relative paths from ROOT.  Use puzzle LABEL in warnings."
@@ -479,7 +512,7 @@ REQUIRE-NONEMPTY - when t, error out if the body is empty."
       body)))
 
 (defconst advent--user-agent
-  "advent-mode/0.5 (contact @vkazanov via https://github.com/vkazanov/advent-mode/issues)"
+  "advent-mode/0.6 (contact @vkazanov via https://github.com/vkazanov/advent-mode/issues)"
   "HTTP User-Agent for Advent of Code requests.")
 
 (defun advent--http-request (url label &optional method data require-nonempty)
@@ -519,9 +552,9 @@ Return FILE or signal error."
     (with-temp-file file (insert body))
     file))
 
-(defun advent--ensure-input-file (year day root)
-  "Return the input file for YEAR and DAY under ROOT, downloading it if missing."
-  (let ((dst (advent--input-path year day root)))
+(defun advent--ensure-input-file (year day directory)
+  "Return the input for YEAR and DAY in DIRECTORY, downloading it if missing."
+  (let ((dst (file-name-concat directory advent-input-file-name)))
     (unless (file-exists-p dst)
       (let ((label (advent--format-year-day year day)))
         (advent--ensure-cookie-or-error label)
@@ -546,6 +579,51 @@ Default values come from `advent--default-aoc-year-day' with TIME."
                                          (advent--max-day year))))))
     (advent--ensure-valid-year-day-or-error
      year (read-number (format "Day for %s: " year) default-day))))
+
+;;;; Day actions
+
+(defvar advent--day-action-origin nil
+  "Buffer supplying settings for the current day command's actions.")
+
+(defun advent--run-day-actions (option year day directory &optional origin)
+  "Run the actions in OPTION for YEAR, DAY and DIRECTORY.
+Read settings from ORIGIN, which defaults to the current buffer.
+Return the last open action's result or the create list's problem-page result."
+  (let ((advent--day-action-origin (or origin (current-buffer)))
+        result)
+    (dolist (action (buffer-local-value option advent--day-action-origin) result)
+      (let ((value (funcall action year day directory)))
+        (when (or (eq option 'advent-mode-on-open-functions)
+                  (eq action #'advent-day-action-open-problem-alongside))
+          (setq result value))))))
+
+(defun advent-day-action-copy-templates (year day directory)
+  "Copy `advent-new-files' into DIRECTORY for YEAR and DAY."
+  (with-current-buffer (or advent--day-action-origin (current-buffer))
+    (advent--copy-templates advent-new-files directory (advent--root-or-error year day)
+                            (advent--format-year-day year day))))
+
+(defun advent-day-action-run-open-functions (year day directory)
+  "Run `advent-mode-on-open-functions' for YEAR, DAY and DIRECTORY."
+  (advent--run-day-actions 'advent-mode-on-open-functions year day directory
+                          advent--day-action-origin))
+
+(defun advent-day-action-open-dired (_year _day directory)
+  "Visit DIRECTORY in Dired."
+  (dired directory))
+
+(defun advent-day-action-open-problem-alongside (year day directory)
+  "Open the problem for YEAR and DAY in another window, using DIRECTORY in EWW."
+  (switch-to-buffer-other-window (current-buffer))
+  (advent--browse-problem year day directory))
+
+(defun advent-day-action-offer-input (year day directory)
+  "Offer to download and open the input for YEAR and DAY in DIRECTORY."
+  (let* ((origin (or advent--day-action-origin (current-buffer)))
+         (label (with-current-buffer origin (advent--format-year-day year day))))
+    (when (y-or-n-p (advent--puzzle-text label "Download and open the input file? "))
+      (find-file-other-window
+       (with-current-buffer origin (advent--ensure-input-file year day directory))))))
 
 ;;;; Commands
 
@@ -597,19 +675,10 @@ With a prefix argument, always prompt for both.
 Use the local puzzle directory as EWW's working directory when it exists.
 Otherwise use the solutions root if it exists."
   (interactive (when current-prefix-arg (advent--prompt-year-day (current-time))))
-  (pcase-let* ((`(,year ,day) (or (advent--explicit-year-day year day)
-                                 (advent--context-year-day nil t)
-                                 (advent--prompt-year-day (current-time))))
-               (dir (advent--problem-or-root-dir year day)))
-    (prog1 (eww-browse-url (advent--problem-url year day))
-      (when (and dir (derived-mode-p 'eww-mode))
-        ;; EWW can reuse a buffer whose working directory belongs to another day.
-        (let ((entering-project (and (bound-and-true-p global-advent-mode)
-                                     (not (bound-and-true-p advent-mode))
-                                     (not (advent--relative-dir default-directory)))))
-          (setq-local default-directory dir)
-          (when entering-project
-            (advent--maybe-enable)))))))
+  (pcase-let ((`(,year ,day) (or (advent--explicit-year-day year day)
+                                (advent--context-year-day nil t)
+                                (advent--prompt-year-day (current-time)))))
+    (advent--browse-problem year day (advent--problem-or-root-dir year day))))
 
 ;;;###autoload
 (defun advent-fetch-input (&optional year day)
@@ -619,8 +688,9 @@ the current buffer.  Downloading requires an AoC session cookie."
   (interactive)
   (pcase-let* ((explicit (advent--explicit-year-day year day))
                (root (advent--root-or-error year day))
-               (`(,year ,day) (or explicit (advent--ensure-context-or-error))))
-    (find-file-other-window (advent--ensure-input-file year day root))))
+               (`(,year ,day) (or explicit (advent--ensure-context-or-error)))
+               (dir (advent--problem-dir year day root)))
+    (find-file-other-window (advent--ensure-input-file year day dir))))
 
 ;;;###autoload
 (defun advent-submit-answer (answer level &optional year day)
@@ -670,7 +740,8 @@ the current buffer."
 (defun advent-open-day (&optional year day)
   "Open an existing YEAR/DAY problem directory under `advent-root-dir'.
 Supply YEAR and DAY together.  If both are nil, prompt from the
-existing days under that root."
+existing days under that root.  Run `advent-mode-on-open-functions'
+and return the last action's value, or nil if the list is empty."
   (interactive)
   (pcase-let* ((explicit (advent--explicit-year-day year day))
                (root (advent--root-or-error year day))
@@ -681,36 +752,29 @@ existing days under that root."
                         (advent--format-year-day year day)
                         "Directory does not exist at %s. Use M-x advent-create-day to create it"
                         dir)))
-    (dired dir)))
+    (advent--run-day-actions 'advent-mode-on-open-functions year day dir)))
 
 (defun advent--visit-or-create-day (year day &optional latest)
-  "Visit YEAR and DAY in Dired, initializing a new day and opening it in EWW.
+  "Visit or create the directory for YEAR and DAY and run its day actions.
 LATEST is the inclusive release bound and defaults to the current release."
   (advent--ensure-valid-year-day-or-error year day latest)
-  (let* ((origin (current-buffer))
-         (root (advent--root-or-error year day))
-         (dir (advent--problem-dir year day root))
-         (created (advent--maybe-create-dir dir))
-         (label (when created (advent--format-year-day year day))))
-    (when created
-      (message "%s" (advent--puzzle-text label "Created solution directory"))
-      (advent--copy-templates advent-new-files dir root label))
-    (dired dir)
-    (when created
-      ;; Leave Dired visible while EWW takes over the other window.
-      (switch-to-buffer-other-window (current-buffer))
-      (prog1 (advent-browse-problem-page year day)
-        (when (y-or-n-p (advent--puzzle-text label "Download and open the input file? "))
-          (find-file-other-window
-           (with-current-buffer origin
-             (advent--ensure-input-file year day root))))))))
+  (let* ((root (advent--root-or-error year day))
+         (dir (advent--problem-dir year day root)))
+    (if (advent--maybe-create-dir dir)
+        (progn
+          (message "%s" (advent--puzzle-text (advent--format-year-day year day)
+                                             "Created solution directory"))
+          (advent--run-day-actions 'advent-mode-on-create-functions year day dir))
+      (advent--run-day-actions 'advent-mode-on-open-functions year day dir)
+      nil)))
 
 ;;;###autoload
 (defun advent-create-day (year day)
-  "Open the directory for YEAR and DAY in Dired, creating it if needed.
+  "Visit the directory for YEAR and DAY, creating it if needed.
 Prompt for both YEAR and DAY interactively.  Both are required from Lisp.
-When creating the directory, copy `advent-new-files' into it, open the
-problem in EWW alongside Dired, and offer to download and open the input."
+For a new directory, run `advent-mode-on-create-functions' and return
+the result of `advent-day-action-open-problem-alongside', or nil if omitted.
+For an existing directory, run `advent-mode-on-open-functions' and return nil."
   (interactive (advent--prompt-year-day (current-time)))
   (advent--visit-or-create-day year day))
 
@@ -721,7 +785,8 @@ Supply YEAR and DAY together.  If both are nil, visit the puzzle opening
 today in `advent-timezone', or signal `user-error' outside the event.
 With a prefix argument, prompt for both.
 
-Visit or create the day as in `advent-create-day'."
+Run the same create or open actions and return the same value as
+`advent-create-day'."
   (interactive (when current-prefix-arg (advent--prompt-year-day (current-time))))
   (let* ((now (current-time))
          (pair (if (or year day) (list year day)

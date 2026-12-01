@@ -1,5 +1,10 @@
 * Changelog
 
+** 0.6 <2026-12-01 Tue>
+
+- Customize how days open with =advent-mode-on-open-functions= and how new
+  days are initialized with =advent-mode-on-create-functions=.
+
 ** 0.5 <2026-12-01 Tue>
 
 - =advent-new-files= now accepts template directories.  Their contents are copied
