@@ -26,17 +26,55 @@
   (let ((advent-root-dir nil))
     (should-error (advent-today 2024 1) :type 'user-error)))
 
+(ert-deftest advent-copy-templates-merges-directories-in-list-order ()
+  (ert-with-temp-directory root
+    (let ((day (expand-file-name "day01" root))
+          (extra (expand-file-name "extra" root)))
+      (dolist (dir '("day01" "rust/src" "rust/inputs" "extra/src" "overrides"))
+        (make-directory (expand-file-name dir root) t))
+      (dolist (file '("rust/Cargo.toml" "rust/.gitignore" "rust/src/main.rs"
+                      "extra/src/lib.rs" "overrides/Cargo.toml"))
+        (with-temp-file (expand-file-name file root) (insert file)))
+      (advent--copy-templates (list "rust/" extra "overrides/Cargo.toml")
+                              day root "Y2025/D01")
+      (should (file-directory-p (expand-file-name "inputs" day)))
+      (dolist (pair '(("Cargo.toml" . "overrides/Cargo.toml")
+                      (".gitignore" . "rust/.gitignore")
+                      ("src/main.rs" . "rust/src/main.rs")
+                      ("src/lib.rs" . "extra/src/lib.rs")))
+        (with-temp-buffer
+          (insert-file-contents (expand-file-name (car pair) day))
+          (should (equal (buffer-string) (cdr pair)))))
+      (with-temp-buffer
+        (insert-file-contents (expand-file-name "rust/Cargo.toml" root))
+        (should (equal (buffer-string) "rust/Cargo.toml"))))))
+
+(ert-deftest advent-copy-templates-follows-a-top-level-directory-symlink ()
+  (ert-with-temp-directory root
+    (let ((day (expand-file-name "day01" root))
+          (link (expand-file-name "template" root))
+          (copy-directory-create-symlink t))
+      (make-directory day)
+      (make-directory (expand-file-name "rust" root))
+      (with-temp-file (expand-file-name "rust/Cargo.toml" root) (insert "manifest"))
+      (skip-unless (condition-case nil
+                       (progn (make-symbolic-link "rust" link) t)
+                     (file-error nil)))
+      (advent--copy-templates (list (file-name-as-directory link)) day root "Y2025/D01")
+      (should (file-regular-p (expand-file-name "Cargo.toml" day))))))
+
 (ert-deftest advent-create-day-revisits-a-day-created-by-today ()
   (ert-with-temp-directory root
     (let* ((advent-root-dir root)
-           (advent-new-files '("solution.el"))
+           (advent-new-files '("templates/rust"))
            (advent-timezone "America/New_York")
            (time (encode-time 0 0 5 1 12 2025 t))
            (dir (expand-file-name "year2025/day01/" root))
-           (solution (expand-file-name "solution.el" dir))
-           (template (expand-file-name "solution.el" root))
+           (solution (expand-file-name "src/main.rs" dir))
+           (template (expand-file-name "templates/rust/src/main.rs" root))
            (page (generate-new-buffer " *advent test page*"))
            prompts urls)
+      (make-directory (file-name-directory template) t)
       (with-temp-file template (insert "template"))
       (unwind-protect
           (save-window-excursion

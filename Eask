@@ -1,7 +1,7 @@
 ;; -*- mode: eask; lexical-binding: t -*-
 
 (package "advent-mode"
-         "0.4"
+         "0.5"
          "Advent of Code mode")
 
 (website-url "https://github.com/vkazanov/advent-mode")

@@ -8,7 +8,7 @@
 ;; Maintainer: Vladimir Kazanov <@vkazanov>
 ;; Package-Requires: ((emacs "30.1"))
 ;; URL: https://github.com/vkazanov/advent-mode
-;; Version: 0.4
+;; Version: 0.5
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -84,10 +84,12 @@
   :group 'advent)
 
 (defcustom advent-new-files nil
-  "List of files to copy into new day directories.
-Absolute paths are copied as-is, relative paths are resolved from
-`advent-root-dir'."
-  :type '(repeat file)
+  "List of files and directories to copy into each new day directory.
+Paths may be absolute or relative to `advent-root-dir'.  A file is
+copied by its basename.  A directory's contents are copied recursively
+into the day directory.  When entries supply the same file, the later
+entry takes precedence."
+  :type '(repeat (file :tag "File or directory"))
   :group 'advent)
 
 (defcustom advent-mode-line-format " AoC[Y%s/D%s %s]"
@@ -438,15 +440,17 @@ Return nil if neither directory exists."
           ((file-directory-p root) root))))
 
 (defun advent--copy-templates (paths target root label)
-  "Copy PATHS to TARGET dir for puzzle LABEL.
-Relative PATHS are resolved relative to ROOT, absolute ones copied as
-is."
-  (dolist (f paths)
-    (let* ((src (if (file-name-absolute-p f) f (expand-file-name f root)))
-           (dst (file-name-concat target (file-name-nondirectory f))))
-      (if (file-exists-p src)
-          (copy-file src dst t)
-        (warn "%s" (advent--puzzle-text label "Template file not found: %s" src))))))
+  "Copy template files and directory contents from PATHS into TARGET.
+Resolve relative paths from ROOT.  Use puzzle LABEL in warnings."
+  (let ((destination (file-name-as-directory target)))
+    (dolist (path paths)
+      (let ((src (if (file-name-absolute-p path) path (expand-file-name path root))))
+        (cond
+         ((file-directory-p src)
+          (copy-directory (file-truename src) destination nil t t))
+         ((file-exists-p src)
+          (copy-file src destination t))
+         (t (warn "%s" (advent--puzzle-text label "Template file not found: %s" src))))))))
 
 (defun advent--http--status ()
   "Return numeric HTTP status for current buffer, or nil."
@@ -475,7 +479,7 @@ REQUIRE-NONEMPTY - when t, error out if the body is empty."
       body)))
 
 (defconst advent--user-agent
-  "advent-mode/0.4 (contact @vkazanov via https://github.com/vkazanov/advent-mode/issues)"
+  "advent-mode/0.5 (contact @vkazanov via https://github.com/vkazanov/advent-mode/issues)"
   "HTTP User-Agent for Advent of Code requests.")
 
 (defun advent--http-request (url label &optional method data require-nonempty)

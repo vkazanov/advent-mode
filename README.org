@@ -43,7 +43,8 @@ configuration using =package-vc=:
   (advent-root-dir "~/projects/aoc")
   ;; OPTIONAL: Copy these into each new day directory (absolute or
   ;; relative to advent-root-dir)
-  (advent-new-files '("solution.py" "aoc.py"))
+  (advent-new-files
+   '("templates/solution.py" "templates/aoc.py" "templates/python/"))
   ;; OPTIONAL: prefix key for all Advent Mode commands
   (advent-keymap-prefix "C-c a")
   :config
@@ -52,7 +53,6 @@ configuration using =package-vc=:
   ;; .dir-locals.el.
   (global-advent-mode 1))
 #+end_src
-
 
 * Quick Start
 
@@ -107,14 +107,31 @@ Notes:
 - If no cookie is stored, you'll be offered to log in. If the server has expired your
   session, the request fails instead; see [[*Session cookie][Session cookie]].
 
-* Session cookie
+* Configuration
+
+** Templates
+
+=advent-new-files= accepts both files and directories.  A file is copied by its
+basename.  A directory supplies its contents, including nested directories and
+dotfiles.  For example, given =templates/rust/Cargo.toml= and
+=templates/rust/src/main.rs= under =advent-root-dir=, this configuration creates
+=day01/Cargo.toml= and =day01/src/main.rs= when you start day 1.
+
+#+begin_src emacs-lisp
+(setq advent-new-files '("templates/rust/"))
+#+end_src
+
+Entries are copied in list order.  To override the template's =Cargo.toml=, add a
+file such as ="overrides/Cargo.toml"= after the directory entry.
+
+** Session cookie
 
 Advent of Code has no API keys. The site recognizes you by a cookie called =session=,
 which your browser receives when you log in. Puzzle inputs differ per user, so Advent
 Mode needs this cookie to download your input and to submit answers. Problem pages
 load without it, but part two of a puzzle only shows up when you are logged in.
 
-** Getting the cookie
+*** Getting the cookie
 
 1. Log in at https://adventofcode.com in your browser.
 
@@ -125,7 +142,7 @@ load without it, but part two of a puzzle only shows up when you are logged in.
 
 Treat it like a password: anyone who has it is logged in as you.
 
-** Giving it to Advent Mode
+*** Giving it to Advent Mode
 
 Run =M-x advent-login=. It asks =advent-session-provider= for the cookie and prompts
 you only if that finds nothing. With a prefix argument (=C-u M-x advent-login=) it

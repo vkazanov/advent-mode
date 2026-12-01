@@ -1,5 +1,11 @@
 * Changelog
 
+** 0.5 <2026-12-01 Tue>
+
+- =advent-new-files= now accepts template directories.  Their contents are copied
+  into each new day, preserving nested paths such as =src/main.rs=.  When two
+  entries supply the same file, the later entry takes precedence.
+
 ** 0.4 <2026-12-01 Tue>
 
 - Both =advent-create-day= and =advent-today= now share a single day creation flow: it
