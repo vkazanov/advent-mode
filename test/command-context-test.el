@@ -4,6 +4,7 @@
 (require 'ert-x)
 (require 'cl-lib)
 (require 'advent-mode)
+(require 'warnings)
 
 (defmacro advent-test--outside-day (&rest body)
   "Run BODY with `advent-root-dir' set and the context outside any day dir."
@@ -253,7 +254,8 @@
          (save-window-excursion
            (delete-other-windows)
            (cl-letf (((symbol-function 'url-retrieve-synchronously) #'advent-test--input-response)
-                     ((symbol-function 'url-cookie-retrieve) #'ignore))
+                     ((symbol-function 'url-cookie-retrieve) #'ignore)
+                     ((symbol-function 'y-or-n-p) #'ignore))
              (unwind-protect
                  (progn ,@body)
                (dolist (buffer (buffer-list))
@@ -262,24 +264,20 @@
                               (string-prefix-p advent-root-dir default-directory))
                      (kill-buffer buffer)))))))))))
 
-(ert-deftest advent-create-day-reused-eww-follows-the-new-input ()
+(ert-deftest advent-create-day-reuses-eww-alongside-the-new-directory ()
   (advent-test--with-eww
     ;; Let EWW create its first buffer from the day 4 Dired buffer.
     (kill-buffer "*eww*")
-    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-              ((symbol-function 'advent--ensure-cookie-or-error) #'ignore))
-      (advent-create-day 2024 4)
-      (let ((page (window-buffer (next-window)))
-            (dir (expand-file-name "year2024/day05/" advent-root-dir)))
-        (with-current-buffer page
-          (should (equal (advent--context-year-day) '(2024 4))))
-        (advent-create-day 2024 5)
-        (should (equal buffer-file-name (expand-file-name "input.txt" dir)))
-        (should (eq page (window-buffer (next-window))))
-        (with-current-buffer page
-          (should (equal (eww-current-url) "https://adventofcode.com/2024/day/5"))
-          (should (equal default-directory dir))
-          (should (equal (advent--context-year-day) '(2024 5))))))))
+    (advent-create-day 2024 4)
+    (let ((page (current-buffer))
+          (dir (expand-file-name "year2024/day05/" advent-root-dir)))
+      (should (equal (advent--context-year-day) '(2024 4)))
+      (advent-create-day 2024 5)
+      (should (eq page (window-buffer (selected-window))))
+      (should (get-buffer-window (dired-find-buffer-nocreate dir)))
+      (should (equal (eww-current-url) "https://adventofcode.com/2024/day/5"))
+      (should (equal default-directory dir))
+      (should (equal (advent--context-year-day) '(2024 5))))))
 
 (ert-deftest advent-today-reused-eww-enters-the-solutions-repo ()
   (advent-test--with-eww
@@ -314,43 +312,33 @@
         (should (equal (eww-current-url) "https://adventofcode.com/2024/day/6"))
         (should-not (advent--context-year-day))))))
 
-(ert-deftest advent-create-day-fetches-input-under-root ()
-  "Creating a day and accepting the download saves the input under root."
-  (ert-with-temp-directory root
-    (let ((advent-root-dir root)
+(ert-deftest advent-create-day-downloads-input-on-acceptance ()
+  (advent-test--with-eww
+    (let ((advent-open-day-format "AoC %d/%02d")
           (advent-new-files '("absent.el"))
-          (day-buffer (current-buffer))
-          prompts warning opened)
-      (with-temp-buffer
-        (setq-local advent-open-day-format "AoC %d/%02d")
-        (cl-letf (((symbol-function 'y-or-n-p)
-                   (lambda (prompt)
-                     (push prompt prompts)
-                     (string-match-p "Copy\\|Download" prompt)))
-                  ((symbol-function 'warn)
-                   (lambda (fmt &rest args) (setq warning (apply #'format fmt args))))
-                  ((symbol-function 'dired) (lambda (_) (set-buffer day-buffer)))
-                  ((symbol-function 'find-file-other-window) (lambda (file) (setq opened file)))
-                  ((symbol-function 'advent--ensure-cookie-or-error) #'ignore)
-                  ((symbol-function 'url-retrieve-synchronously) #'advent-test--input-response))
+          (dir (expand-file-name "year2024/day05/" advent-root-dir))
+          prompts warnings urls)
+      (cl-letf (((symbol-function 'advent--prompt-year-day) (lambda (_) '(2024 5)))
+                ((symbol-function 'y-or-n-p) (lambda (prompt) (push prompt prompts) t))
+                ((symbol-function 'warn)
+                 (lambda (fmt &rest args) (push (apply #'format fmt args) warnings)))
+                ((symbol-function 'eww-browse-url) (lambda (url) (push url urls)))
+                ((symbol-function 'advent--ensure-cookie-or-error) #'ignore))
+        (with-temp-buffer
+          (setq-local advent-input-file-name "puzzle.txt")
           (ert-with-message-capture messages
-            (save-current-buffer (advent-create-day 2024 5))
+            (call-interactively #'advent-create-day)
             (should (equal messages (concat "AoC 2024/05 - Created solution directory\n"
-                                            "AoC 2024/05 - Downloaded input.txt\n"))))
-          (ert-with-message-capture messages
-            (advent-create-day 2024 5)
-            (should (string-empty-p messages)))))
-      (should (equal (nreverse prompts)
-                     '("AoC 2024/05 - Copy template files here? "
-                       "AoC 2024/05 - Open the problem page in EWW? "
-                       "AoC 2024/05 - Download and open the input file? "
-                       "AoC 2024/05 - Directory already exists. Open it? ")))
-      (should (equal warning (format "AoC 2024/05 - Template file not found: %s"
-                                     (expand-file-name "absent.el" root))))
-      (should (file-directory-p (expand-file-name "year2024/day05/" root)))
-      (should (equal opened (expand-file-name "year2024/day05/input.txt" root)))
-      (should (equal (with-temp-buffer (insert-file-contents opened) (buffer-string))
-                     "input")))))
+                                            "AoC 2024/05 - Downloaded puzzle.txt\n"))))
+          (should (equal buffer-file-name (expand-file-name "puzzle.txt" dir)))
+          (should (equal (buffer-string) "input")))
+        (advent-today 2024 5)
+        (should (eq (current-buffer) (dired-find-buffer-nocreate dir)))
+        (should (equal urls '("https://adventofcode.com/2024/day/5")))
+        (should (equal prompts '("AoC 2024/05 - Download and open the input file? ")))
+        (should (equal warnings
+                       (list (format "AoC 2024/05 - Template file not found: %s"
+                                     (expand-file-name "absent.el" advent-root-dir)))))))))
 
 (ert-deftest advent-fetch-input-failed-write-has-no-confirmation ()
   (ert-with-temp-directory advent-root-dir

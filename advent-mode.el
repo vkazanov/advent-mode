@@ -8,7 +8,7 @@
 ;; Maintainer: Vladimir Kazanov <@vkazanov>
 ;; Package-Requires: ((emacs "30.1"))
 ;; URL: https://github.com/vkazanov/advent-mode
-;; Version: 0.3
+;; Version: 0.4
 
 ;; This program is free software; you can redistribute it and/or modify
 ;; it under the terms of the GNU General Public License as published by
@@ -475,7 +475,7 @@ REQUIRE-NONEMPTY - when t, error out if the body is empty."
       body)))
 
 (defconst advent--user-agent
-  "advent-mode/0.3 (contact @vkazanov via https://github.com/vkazanov/advent-mode/issues)"
+  "advent-mode/0.4 (contact @vkazanov via https://github.com/vkazanov/advent-mode/issues)"
   "HTTP User-Agent for Advent of Code requests.")
 
 (defun advent--http-request (url label &optional method data require-nonempty)
@@ -514,6 +514,16 @@ Return FILE or signal error."
     (advent--maybe-create-dir (file-name-directory file))
     (with-temp-file file (insert body))
     file))
+
+(defun advent--ensure-input-file (year day root)
+  "Return the input file for YEAR and DAY under ROOT, downloading it if missing."
+  (let ((dst (advent--input-path year day root)))
+    (unless (file-exists-p dst)
+      (let ((label (advent--format-year-day year day)))
+        (advent--ensure-cookie-or-error label)
+        (advent--write-url-to-file (advent--input-url year day) dst label)
+        (message "%s" (advent--puzzle-text label "Downloaded %s" advent-input-file-name))))
+    dst))
 
 (defun advent--http-post (url data label)
   "Synchronously POST form DATA to URL for puzzle LABEL.
@@ -605,14 +615,8 @@ the current buffer.  Downloading requires an AoC session cookie."
   (interactive)
   (pcase-let* ((explicit (advent--explicit-year-day year day))
                (root (advent--root-or-error year day))
-               (`(,year ,day) (or explicit (advent--ensure-context-or-error)))
-               (dst (advent--input-path year day root)))
-    (unless (file-exists-p dst)
-      (let ((label (advent--format-year-day year day)))
-        (advent--ensure-cookie-or-error label)
-        (advent--write-url-to-file (advent--input-url year day) dst label)
-        (message "%s" (advent--puzzle-text label "Downloaded %s" advent-input-file-name))))
-    (find-file-other-window dst)))
+               (`(,year ,day) (or explicit (advent--ensure-context-or-error))))
+    (find-file-other-window (advent--ensure-input-file year day root))))
 
 ;;;###autoload
 (defun advent-submit-answer (answer level &optional year day)
@@ -675,35 +679,36 @@ existing days under that root."
                         dir)))
     (dired dir)))
 
+(defun advent--visit-or-create-day (year day &optional latest)
+  "Visit YEAR and DAY in Dired, initializing a new day and opening it in EWW.
+LATEST is the inclusive release bound and defaults to the current release."
+  (advent--ensure-valid-year-day-or-error year day latest)
+  (let* ((origin (current-buffer))
+         (root (advent--root-or-error year day))
+         (dir (advent--problem-dir year day root))
+         (created (advent--maybe-create-dir dir))
+         (label (when created (advent--format-year-day year day))))
+    (when created
+      (message "%s" (advent--puzzle-text label "Created solution directory"))
+      (advent--copy-templates advent-new-files dir root label))
+    (dired dir)
+    (when created
+      ;; Leave Dired visible while EWW takes over the other window.
+      (switch-to-buffer-other-window (current-buffer))
+      (prog1 (advent-browse-problem-page year day)
+        (when (y-or-n-p (advent--puzzle-text label "Download and open the input file? "))
+          (find-file-other-window
+           (with-current-buffer origin
+             (advent--ensure-input-file year day root))))))))
+
 ;;;###autoload
 (defun advent-create-day (year day)
-  "Create YEAR/DAY directory under `advent-root-dir' and optionally init it.
+  "Open the directory for YEAR and DAY in Dired, creating it if needed.
 Prompt for both YEAR and DAY interactively.  Both are required from Lisp.
-If the directory exists, offer to open it with `advent-open-day'.
-
-When a new directory is created, optionally copy `advent-new-files' into
-it, then offer to open the problem page and download/open the input
-file."
+When creating the directory, copy `advent-new-files' into it, open the
+problem in EWW alongside Dired, and offer to download and open the input."
   (interactive (advent--prompt-year-day (current-time)))
-  (pcase-let* ((`(,year ,day) (advent--ensure-valid-year-day-or-error year day))
-               (root (advent--root-or-error year day))
-               (label-format advent-open-day-format)
-               (label (advent--format-year-day year day))
-               (dir (advent--problem-dir year day root)))
-    (if (not (advent--maybe-create-dir dir))
-        (when (y-or-n-p (advent--puzzle-text label "Directory already exists. Open it? "))
-          (advent-open-day year day))
-      (message "%s" (advent--puzzle-text label "Created solution directory"))
-      (when (and advent-new-files
-                 (y-or-n-p (advent--puzzle-text label "Copy template files here? ")))
-        (advent--copy-templates advent-new-files dir root label))
-      (dired dir)
-      (when (y-or-n-p (advent--puzzle-text label "Open the problem page in EWW? "))
-        (advent-browse-problem-page year day))
-      (when (y-or-n-p (advent--puzzle-text label "Download and open the input file? "))
-        ;; Dired or EWW may have its own buffer-local puzzle format.
-        (let ((advent-open-day-format label-format))
-          (advent-fetch-input year day))))))
+  (advent--visit-or-create-day year day))
 
 ;;;###autoload
 (defun advent-today (&optional year day)
@@ -712,31 +717,15 @@ Supply YEAR and DAY together.  If both are nil, visit the puzzle opening
 today in `advent-timezone', or signal `user-error' outside the event.
 With a prefix argument, prompt for both.
 
-For a new day, copy `advent-new-files' and open the problem in EWW
-alongside Dired.
-
-For an existing day, open its directory in Dired."
+Visit or create the day as in `advent-create-day'."
   (interactive (when current-prefix-arg (advent--prompt-year-day (current-time))))
-  (pcase-let* ((now (current-time))
-               (pair (if (or year day) (list year day)
-                       (or (advent--puzzle-on-date now advent-timezone)
-                           (user-error (concat "No Advent of Code puzzle opens on %s. "
-                                               "Use C-u M-x advent-today to choose a year and day")
-                                       (format-time-string "%B %-d" now advent-timezone)))))
-               (`(,year ,day) (advent--ensure-valid-year-day-or-error
-                               (car pair) (cadr pair) (advent--latest-release now)))
-               (root (advent--root-or-error year day))
-               (dir (advent--problem-dir year day root))
-               (created (advent--maybe-create-dir dir)))
-    (when created
-      (let ((label (advent--format-year-day year day)))
-        (message "%s" (advent--puzzle-text label "Created solution directory"))
-        (advent--copy-templates advent-new-files dir root label)))
-    (dired dir)
-    (when created
-      ;; Leave Dired visible while EWW takes over the other window.
-      (switch-to-buffer-other-window (current-buffer))
-      (advent-browse-problem-page year day))))
+  (let* ((now (current-time))
+         (pair (if (or year day) (list year day)
+                 (or (advent--puzzle-on-date now advent-timezone)
+                     (user-error (concat "No Advent of Code puzzle opens on %s. "
+                                         "Use C-u M-x advent-today to choose a year and day")
+                                 (format-time-string "%B %-d" now advent-timezone))))))
+    (advent--visit-or-create-day (car pair) (cadr pair) (advent--latest-release now))))
 
 ;;;; Mode line and modes
 

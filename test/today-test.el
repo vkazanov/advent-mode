@@ -26,7 +26,7 @@
   (let ((advent-root-dir nil))
     (should-error (advent-today 2024 1) :type 'user-error)))
 
-(ert-deftest advent-today-creates-once-and-revisits-in-dired ()
+(ert-deftest advent-create-day-revisits-a-day-created-by-today ()
   (ert-with-temp-directory root
     (let* ((advent-root-dir root)
            (advent-new-files '("solution.el"))
@@ -36,7 +36,7 @@
            (solution (expand-file-name "solution.el" dir))
            (template (expand-file-name "solution.el" root))
            (page (generate-new-buffer " *advent test page*"))
-           urls)
+           prompts urls)
       (with-temp-file template (insert "template"))
       (unwind-protect
           (save-window-excursion
@@ -46,10 +46,12 @@
                        (lambda (url)
                          (push url urls)
                          (pop-to-buffer-same-window page)))
-                      ((symbol-function 'advent-fetch-input)
+                      ((symbol-function 'url-retrieve-synchronously)
                        (lambda (&rest _) (ert-fail "Unexpected input request")))
                       ((symbol-function 'advent--ensure-cookie-or-error)
-                       (lambda () (ert-fail "Unexpected authentication"))))
+                       (lambda (&rest _) (ert-fail "Unexpected authentication")))
+                      ((symbol-function 'y-or-n-p)
+                       (lambda (prompt) (push prompt prompts) nil)))
               (ert-with-message-capture messages
                 (call-interactively #'advent-today)
                 (should (string-match-p "Y2025/D01 - Created solution directory\n"
@@ -62,11 +64,12 @@
               (with-temp-file solution (insert "edited"))
               (let ((windows (window-list))
                     (other-buffer (window-buffer (next-window))))
-                (advent-today)
+                (advent-create-day 2025 1)
                 (should (equal windows (window-list)))
                 (should (eq other-buffer (window-buffer (next-window))))
                 (should (eq (current-buffer) (dired-find-buffer-nocreate dir))))
               (should (equal urls '("https://adventofcode.com/2025/day/1")))
+              (should (equal prompts '("Y2025/D01 - Download and open the input file? ")))
               (should (equal (with-temp-buffer (insert-file-contents solution)
                                                (buffer-string))
                              "edited"))))

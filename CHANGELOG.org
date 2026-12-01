@@ -1,1 +1,9 @@
 * Changelog
+
+** 0.4 <2026-12-01 Tue>
+
+- Both =advent-create-day= and =advent-today= now share a single day creation flow: it
+  copies =advent-new-files=, opens the puzzle in EWW alongside Dired, and offers to
+  download and open the input.
+
+  For existing puzzle day the functions open directories directly in Dired.
